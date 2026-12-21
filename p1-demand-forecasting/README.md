@@ -22,8 +22,10 @@ The code reads the data from your own disk and writes only aggregate results to 
 
 ## Quick start: one command
 
-Put the Problem 1 download from the portal (the zip, or the CSV files) in a folder called `data`
-inside this folder, then:
+Put the Problem 1 download from the portal in a folder called `data` inside this folder. Parquet,
+CSV, Excel or a zip all work, in any subfolders (a partitioned download such as
+`data/.../train/month=2025-01/part-0.parquet` is read as it is). If the files landed in the repo's
+top-level `data` folder instead, `run_all` finds them there. Then:
 
 - **Windows:** double-click `run_all.bat`
 - **macOS or Linux:** `python3 run_all.py` (Python 3.10 or newer, after `pip install -r requirements.txt`)
