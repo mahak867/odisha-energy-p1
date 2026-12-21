@@ -2,6 +2,8 @@
 
 Team **git push** · Odisha Energy Innovation Hackathon 2027 · Problem 1, Energy Demand Forecasting
 
+Demo video (2:34, made-up feeders): https://drive.google.com/file/d/1HJYAHN4BmIKERUuDVKnCsmGDhdYHV3g-/view
+
 GridCast forecasts tomorrow's load for every 11 kV feeder in 15-minute blocks. It gives a
 likely value (P50) and a likely range (P10 to P90), and sums feeder forecasts up to
 substation, division and circle level, so every level of the schedule agrees.
