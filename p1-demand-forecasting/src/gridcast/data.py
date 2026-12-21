@@ -55,22 +55,66 @@ def _files(pattern) -> list[str]:
     return [f for f in found if Path(f).is_file()]
 
 
+def partition_values(path) -> dict[str, str]:
+    """Hive-style folder names (e.g. .../month=2025-01/part-0.parquet) hold column values."""
+    out = {}
+    for part in Path(path).parts[:-1]:
+        if "=" in part:
+            k, _, v = part.partition("=")
+            if k and v:
+                out[k] = v
+    return out
+
+
 def _read_chunks(path: str, usecols: list[str], chunk_rows: int):
+    """Yield chunks with just `usecols`, from Parquet or CSV; columns that live only in
+    the folder names of a partitioned dataset are filled from the path."""
+    path = str(path)
+    parts = partition_values(path)
     low = path.lower()
     if low.endswith((".parquet", ".pq")):
         import pyarrow.parquet as pq
 
         pf = pq.ParquetFile(path)
-        for batch in pf.iter_batches(batch_size=chunk_rows, columns=usecols):
-            yield batch.to_pandas()
+        have = set(pf.schema_arrow.names)
+        cols = [c for c in usecols if c in have]
+        missing = [c for c in usecols if c not in have and c not in parts]
+        if missing:
+            raise KeyError(f"{Path(path).name} has no column(s) {missing}")
+        for batch in pf.iter_batches(batch_size=chunk_rows, columns=cols):
+            df = batch.to_pandas()
+            for c in usecols:
+                if c not in df.columns:
+                    df[c] = parts[c]
+            yield df[usecols]
     else:
-        yield from pd.read_csv(path, usecols=usecols, chunksize=chunk_rows, low_memory=False)
+        head = pd.read_csv(path, nrows=0).columns
+        cols = [c for c in usecols if c in head]
+        for df in pd.read_csv(path, usecols=cols, chunksize=chunk_rows, low_memory=False):
+            for c in usecols:
+                if c not in df.columns:
+                    df[c] = parts.get(c)
+            yield df[usecols]
+
+
+def naive_local(t: pd.Series, tz: str = "Asia/Kolkata") -> pd.Series:
+    """Timezone-aware times become plain local (IST) times, so they compare with the config dates."""
+    if getattr(t.dt, "tz", None) is not None:
+        return t.dt.tz_convert(tz).dt.tz_localize(None)
+    return t
+
+
+def to_times(s: pd.Series) -> pd.Series:
+    t = pd.to_datetime(s, errors="coerce", cache=True)
+    if t.dtype == object:          # mixed offsets: parse as UTC, then to IST
+        t = pd.to_datetime(s, errors="coerce", cache=True, utc=True)
+    return naive_local(t)
 
 
 def _timestamps(chunk: pd.DataFrame, cols: dict, interval: int) -> pd.Series:
     if cols.get("timestamp"):
-        return pd.to_datetime(chunk[cols["timestamp"]], errors="coerce", cache=True)
-    day = pd.to_datetime(chunk[cols["date"]], errors="coerce", cache=True)
+        return to_times(chunk[cols["timestamp"]])
+    day = to_times(chunk[cols["date"]]).dt.normalize()
     blk = pd.to_numeric(chunk[cols["block"]], errors="coerce") - int(cols.get("block_base", 1))
     return day + pd.to_timedelta(blk * interval, unit="min")
 
@@ -178,6 +222,9 @@ def load_master(cfg: dict, feeders: np.ndarray) -> pd.DataFrame:
         return base
     path = files[0]
     df = pd.read_parquet(path) if path.lower().endswith((".parquet", ".pq")) else pd.read_csv(path, low_memory=False)
+    for k, v in partition_values(path).items():
+        if k not in df.columns:
+            df[k] = v
     key = m.get("feeder_id", "feeder_id")
     keep = [c for c in [*m.get("levels", []), *m.get("categorical", [])] if c in df.columns]
     df = df[[key, *keep]].copy()

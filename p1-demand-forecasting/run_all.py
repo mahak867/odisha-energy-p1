@@ -21,9 +21,11 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "src"))
 DATA = ROOT / "data"
 LOCAL_CFG = ROOT / "config" / "config.local.yaml"
 TABULAR = (".csv", ".parquet", ".pq", ".xlsx", ".xls")
+SKIP_DIRS = {"_converted", ".venv", "venv", "__pycache__", ".git"}
 SAMPLE_ROWS = 20000
 
 
@@ -53,24 +55,46 @@ def unzip_all():
                 zf.extract(m, dest)
 
 
-def tabular_files():
+def tabular_files(folder=None):
+    """Every CSV, Parquet or Excel file under data/, in any subfolder (a partitioned
+    Parquet download keeps its folders, e.g. data/p1/train/part-0.parquet)."""
     out = []
-    for p in sorted(DATA.rglob("*")):
-        if p.is_file() and p.suffix.lower() in TABULAR and "_converted" not in p.parts and not p.name.startswith("~$"):
+    for p in sorted((folder or DATA).rglob("*")):
+        if (p.is_file() and p.suffix.lower() in TABULAR and not SKIP_DIRS & set(p.parts)
+                and not p.name.startswith(("~$", "."))):
             out.append(p)
     return out
 
 
+def choose_data_folder():
+    """Use p1-demand-forecasting/data; if that is empty but the repo's top-level data/
+    has the files (the download was run one folder up), use that one instead."""
+    global DATA
+    if tabular_files(DATA) or any(DATA.rglob("*.zip")):
+        return
+    alt = ROOT.parent / "data"
+    if alt.is_dir() and (tabular_files(alt) or any(alt.rglob("*.zip"))):
+        say(f"  {DATA} is empty, so using {alt}")
+        DATA = alt
+
+
 def read_sample(path: Path, nrows=SAMPLE_ROWS):
     import pandas as pd
+    from gridcast.data import partition_values
     s = path.suffix.lower()
     if s in (".parquet", ".pq"):
         import pyarrow.parquet as pq
         pf = pq.ParquetFile(path)
-        return next(pf.iter_batches(batch_size=nrows)).to_pandas()
-    if s in (".xlsx", ".xls"):
-        return pd.read_excel(path, nrows=nrows)
-    return pd.read_csv(path, nrows=nrows, low_memory=False)
+        df = next(pf.iter_batches(batch_size=nrows), None)
+        df = df.to_pandas() if df is not None else pf.schema_arrow.empty_table().to_pandas()
+    elif s in (".xlsx", ".xls"):
+        df = pd.read_excel(path, nrows=nrows)
+    else:
+        df = pd.read_csv(path, nrows=nrows, low_memory=False)
+    for k, v in partition_values(path).items():     # hive folders like month=2025-01
+        if k not in df.columns:
+            df[k] = v
+    return df
 
 
 def to_parquet(path: Path) -> Path:
@@ -93,11 +117,13 @@ def norm(c: str) -> str:
 PATTERNS = {
     "feeder_id": [r"^feeder(_id|_code|_no|_number)?$", r"^(fdr|feeder)_?(id|code|no)$", r"feeder.*(id|code|no)$", r"^feeder"],
     "timestamp": [r"^(timestamp|datetime|date_time|time_stamp|reading_time|reading_datetime)$",
-                  r"(start|end|reading|meter|interval|block)_?(time|timestamp|datetime)$", r"timestamp|datetime"],
+                  r"(start|end|reading|meter|interval|block)_?(time|timestamp|datetime)$", r"timestamp|datetime",
+                  r"(^|_)(ts|dt|time)$", r"_at$"],
     "date": [r"^(date|reading_date|day|survey_date|load_date)$", r"date$"],
     "block": [r"^(block|block_no|block_number|time_block|blk|slot|slot_no|interval_no|block_id)$", r"block|slot"],
-    "load": [r"^(kwh|energy_kwh|load_kwh|consumption_kwh|kwh_import|import_kwh)$", r"kwh",
-             r"^(load|energy|consumption|demand)(_mw|_kw)?$", r"load|energy|consumption|demand", r"(^|_)(mw|kw|mwh)$"],
+    "load": [r"^(target|y|label)$", r"^(kwh|energy_kwh|load_kwh|consumption_kwh|kwh_import|import_kwh)$", r"kwh",
+             r"^(load|energy|consumption|demand)(_mw|_kw|_kwh|_mwh)?$", r"^(load|demand)",
+             r"load|energy|consumption|demand", r"active_power|^(mw|kw)$|(^|_)(mw|kw|mwh)$", r"power"],
     "voltage": [r"volt|^v(_avg|_mean)?$"],
     "current": [r"current|amp|^i(_avg|_mean)?$"],
     "thd": [r"thd|harmonic"],
@@ -114,6 +140,11 @@ def pick(cols, role, df=None, check=None):
         hits = [c for c in cols if re.search(pat, norm(c))]
         if check is not None and df is not None:
             hits = [c for c in hits if check(df[c])]
+        if len(hits) > 1 and role == "load":
+            real = [c for c in hits if not re.search(r"kva|kvar|reactive|apparent|forecast|pred|lag|_prev|rolling|mean|avg|max|min|std",
+                                                    norm(c))]
+            if len(real) == 1:
+                return real[0], None
         if len(hits) == 1:
             return hits[0], None
         if len(hits) > 1:
@@ -123,14 +154,16 @@ def pick(cols, role, df=None, check=None):
 
 def numeric_ok(s):
     import pandas as pd
-    return pd.to_numeric(s, errors="coerce").notna().mean() > 0.9
+    return pd.to_numeric(s, errors="coerce").notna().mean() > 0.5
 
 
 def time_ok(s):
     import pandas as pd
+    if pd.api.types.is_datetime64_any_dtype(s):
+        return s.notna().mean() > 0.9
     if pd.api.types.is_numeric_dtype(s):
         return False
-    return pd.to_datetime(s, errors="coerce").notna().mean() > 0.9
+    return pd.to_datetime(s, errors="coerce", utc=True).notna().mean() > 0.9
 
 
 def detect_load(df):
@@ -141,6 +174,13 @@ def detect_load(df):
         notes.append(f"feeder_id could be any of {amb}")
     found["feeder_id"] = fid
     ts, amb_ts = pick(cols, "timestamp", df, time_ok)
+    if not ts and not amb_ts:
+        # No telling name: a single column stored as a date-time (with a time of day) is the timestamp.
+        import pandas as pd
+        dt = [c for c in cols if pd.api.types.is_datetime64_any_dtype(df[c])
+              and (df[c].dropna().dt.hour.nunique() > 1 or df[c].dropna().dt.minute.nunique() > 1)]
+        if len(dt) == 1:
+            ts = dt[0]
     if ts:
         found["timestamp"] = ts
     else:
@@ -164,7 +204,8 @@ def detect_load(df):
 def looks_15_min(df, found):
     import pandas as pd
     if found.get("timestamp"):
-        t = pd.to_datetime(df[found["timestamp"]], errors="coerce")
+        from gridcast.data import to_times
+        t = to_times(df[found["timestamp"]])
         g = pd.DataFrame({"f": df[found["feeder_id"]], "t": t}).dropna().sort_values(["f", "t"])
         d = g.groupby("f")["t"].diff().dropna()
         if d.empty:
@@ -197,16 +238,12 @@ def detect_master(df):
 def date_range(paths, found):
     """Scan only the time column of every load file for the first and last day."""
     import pandas as pd
+    from gridcast.data import _read_chunks, to_times
     col = found.get("timestamp") or found["date"]
     lo = hi = None
     for p in paths:
-        if p.suffix.lower() in (".parquet", ".pq"):
-            import pyarrow.parquet as pq
-            chunks = (b.to_pandas()[col] for b in pq.ParquetFile(p).iter_batches(batch_size=2_000_000, columns=[col]))
-        else:
-            chunks = (c[col] for c in pd.read_csv(p, usecols=[col], chunksize=2_000_000))
-        for s in chunks:
-            t = pd.to_datetime(s.drop_duplicates(), errors="coerce").dropna()
+        for chunk in _read_chunks(str(p), [col], 2_000_000):
+            t = to_times(chunk[col].drop_duplicates()).dropna()
             if t.empty:
                 continue
             lo = t.min() if lo is None else min(lo, t.min())
@@ -254,7 +291,10 @@ def detect():
     import pandas as pd
     files = tabular_files()
     if not files:
-        stop(f"No data found. Put the Problem 1 download (zip or CSV files) in {DATA}")
+        other = [p.name for p in DATA.rglob("*") if p.is_file()][:10]
+        seen = f" It holds only: {', '.join(other)}." if other else " The folder is empty."
+        stop(f"No data found in {DATA}.{seen} Put the Problem 1 download there (Parquet, CSV or zip, "
+             "subfolders are fine) and run again.")
     loads, masters = [], []
     found_load, notes_all = None, []
     for p in files:
@@ -279,7 +319,12 @@ def detect():
             say(f"  {name}: {'; '.join(notes)}")
         stop("Couldn't find the 15-minute feeder load files. Open config/config.yaml, fill in the "
              "column names from the Data Guide, copy it to config/config.local.yaml and run again.")
-    # Keep the load files that share the first one's columns (the batches of one survey).
+    # Keep the load files that share the most common column set (the batches of one survey,
+    # e.g. every part file of train/; a test split without the load column drops out above).
+    from collections import Counter
+    key = lambda f: tuple(sorted((k, v) for k, v in f.items() if v))
+    top = Counter(key(f) for _, f, _, _ in loads).most_common(1)[0][0]
+    loads = [l for l in loads if key(l[1]) == top]
     first = loads[0][1]
     load_files = [p for p, f, _, _ in loads if f == first]
     found_load, interval, sample = first, loads[0][2], loads[0][3]
@@ -291,7 +336,8 @@ def detect():
     if master_path is not None and master_path.suffix.lower() in (".xlsx", ".xls"):
         master_path = to_parquet(master_path)
 
-    say("  load files:   " + ", ".join(p.name for p in load_files))
+    shown = [p.relative_to(DATA).as_posix() for p in load_files]
+    say(f"  load files:   {len(shown)} ({', '.join(shown[:4])}{' ...' if len(shown) > 4 else ''})")
     for k in ("feeder_id", "timestamp", "date", "block", "load", "voltage", "current", "thd", "temperature"):
         if found_load.get(k):
             say(f"    {k:<12} -> {found_load[k]}")
@@ -322,6 +368,7 @@ def main():
     say("Everything runs on this computer. Nothing is uploaded.\n")
     DATA.mkdir(exist_ok=True)
     say("[1/4] Finding your data")
+    choose_data_folder()
     unzip_all()
     if LOCAL_CFG.exists():
         say(f"  using your {LOCAL_CFG.relative_to(ROOT)} (delete it to detect again)")
