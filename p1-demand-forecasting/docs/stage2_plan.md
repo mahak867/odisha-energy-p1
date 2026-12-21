@@ -58,13 +58,13 @@ Upload as YouTube unlisted, Drive or Loom, set to "anyone with the link can view
 | Stage 2 final submission | Deck: your main problem | `GitPush_P1_Stage2_Deck.pdf` (13 slides, under 15 MB) |
 | Stage 2 final submission | Demo video | The video link (viewable by anyone with it) |
 | Stage 2 final submission | Technical note | `GitPush_P1_Technical_Note.pdf` (4 pages at most) |
-| Stage 2: GitHub repository link | Repository | Link to the private repo. Code only. Don't push after 23 Dec, and keep it unchanged until 9 Jan. |
+| Stage 2: GitHub repository link | Repository | https://github.com/mahak867/odisha-energy-p1 (P1 is in `p1-demand-forecasting/`). Code only. Don't push after 23 Dec, and keep it unchanged until 9 Jan. |
 
-Since P3 and P6 get no deck, leave the "Deck: Problem N" slots empty.
+Leave every "Deck: Problem N" slot empty, including Problem 1, since the P1 deck goes in "Deck: your main problem". P3 and P6 get no deck and won't be judged.
 
 ## 5. Your steps on the laptop (about 1 hour)
 
-1. Clone the repo, `pip install -r requirements.txt`.
+1. Clone the repo, `cd p1-demand-forecasting`, then `pip install -r requirements.txt`.
 2. Download the P1 files into `data/p1/` and set the column names in `config/config.yaml`.
 3. Run `python scripts/reproduce.py`.
 4. Run `streamlit run app/dashboard.py -- --synthetic` and save two screenshots (schedule tab, results tab) as PNGs in `docs/screenshots/`. Add teammates to `docs/team.yaml`.
