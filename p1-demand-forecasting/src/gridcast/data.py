@@ -113,7 +113,10 @@ def to_times(s: pd.Series) -> pd.Series:
 
 def _timestamps(chunk: pd.DataFrame, cols: dict, interval: int) -> pd.Series:
     if cols.get("timestamp"):
-        return to_times(chunk[cols["timestamp"]])
+        t = to_times(chunk[cols["timestamp"]])
+        if cols.get("timestamp_is_end"):      # stamped at the end of the interval: move to its start
+            t = t - pd.Timedelta(minutes=interval)
+        return t
     day = to_times(chunk[cols["date"]]).dt.normalize()
     blk = pd.to_numeric(chunk[cols["block"]], errors="coerce") - int(cols.get("block_base", 1))
     return day + pd.to_timedelta(blk * interval, unit="min")

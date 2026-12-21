@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "src"))
 DATA = ROOT / "data"
 LOCAL_CFG = ROOT / "config" / "config.local.yaml"
 TABULAR = (".csv", ".parquet", ".pq", ".xlsx", ".xls")
-SKIP_DIRS = {"_converted", ".venv", "venv", "__pycache__", ".git"}
+SKIP_DIRS = {"_converted", ".venv", "venv", "__pycache__", ".git", "samples", "sample"}
 SAMPLE_ROWS = 20000
 
 
@@ -115,7 +115,8 @@ def norm(c: str) -> str:
 
 
 PATTERNS = {
-    "feeder_id": [r"^feeder(_id|_code|_no|_number)?$", r"^(fdr|feeder)_?(id|code|no)$", r"feeder.*(id|code|no)$", r"^feeder"],
+    "feeder_id": [r"^feeder(_id|_code|_no|_number)?$", r"^(fdr|feeder)_?(id|code|no)$", r"feeder.*(id|code|no)$", r"^feeder",
+                  r"^meter_?(code|id|no|number|serial)$", r"^meter"],
     "timestamp": [r"^(timestamp|datetime|date_time|time_stamp|reading_time|reading_datetime)$",
                   r"(start|end|reading|meter|interval|block)_?(time|timestamp|datetime)$", r"timestamp|datetime",
                   r"(^|_)(ts|dt|time)$", r"_at$"],
@@ -141,8 +142,8 @@ def pick(cols, role, df=None, check=None):
         if check is not None and df is not None:
             hits = [c for c in hits if check(df[c])]
         if len(hits) > 1 and role == "load":
-            real = [c for c in hits if not re.search(r"kva|kvar|reactive|apparent|forecast|pred|lag|_prev|rolling|mean|avg|max|min|std",
-                                                    norm(c))]
+            real = [c for c in hits if not re.search(r"kva|kvar|reactive|apparent|forecast|pred|lag|_prev|rolling|mean|avg|max|min|std"
+                                                    r"|export|(^|_)(e|exp)$", norm(c))]
             if len(real) == 1:
                 return real[0], None
         if len(hits) == 1:
@@ -215,9 +216,9 @@ def looks_15_min(df, found):
     return int(round(1440 / (b.max() - b.min() + 1))) if b.notna().any() else None
 
 
-def detect_master(df):
+def detect_master(df, key=None):
     cols = list(df.columns)
-    fid, _ = pick(cols, "feeder_id")
+    fid = key if key in cols else pick(cols, "feeder_id")[0]
     if not fid:
         return None
     levels = []
@@ -253,7 +254,7 @@ def date_range(paths, found):
 
 # ---------------------------------------------------------------- main
 
-def write_local_config(found, master, master_path, load_paths, interval, lo, hi, block_base):
+def write_local_config(found, master, master_path, load_paths, interval, lo, hi, block_base, ts_end=False, val_lo=None):
     import pandas as pd
     import yaml
     sys.path.insert(0, str(ROOT / "src"))
@@ -267,11 +268,15 @@ def write_local_config(found, master, master_path, load_paths, interval, lo, hi,
 
     last = pd.Timestamp(hi).normalize()
     val_start = (last - pd.Timedelta(days=60)).normalize()
+    if val_lo is not None and pd.Timestamp(val_lo).ceil("D") > pd.Timestamp(lo):
+        # ceil: a val/ file that starts with the 23:45 block of the day before still means the next day
+        val_start = pd.Timestamp(val_lo).ceil("D")
     over = {
         "data": {"load_files": [rel(p) for p in load_paths], "master_file": rel(master_path) if master_path else None},
         "columns": {
             "feeder_id": found["feeder_id"], "timestamp": found.get("timestamp"), "date": found.get("date"),
             "block": found.get("block"), "block_base": block_base, "load": found["load"],
+            "timestamp_is_end": bool(ts_end),
             "aux": {k: found.get(k) for k in ("voltage", "current", "thd", "temperature")},
         },
         "time": {"interval_minutes": interval},
@@ -311,9 +316,7 @@ def detect():
                 continue
         if notes:
             notes_all.append((p.name, notes))
-        m = detect_master(df)
-        if m and len(df) == df[m["feeder_id"]].nunique():
-            masters.append((p, m))
+        masters.append((p, df))
     if not loads:
         for name, notes in notes_all:
             say(f"  {name}: {'; '.join(notes)}")
@@ -331,8 +334,24 @@ def detect():
     block_base = 1
     if found_load.get("block"):
         block_base = int(pd.to_numeric(sample[found_load["block"]], errors="coerce").min() == 0) ^ 1
+    # A timestamp named for the END of the interval (INTERVAL_END_TIME: 23:45-24:00 is stamped 00:00
+    # next day) is moved back one interval, so every reading sits in its own day.
+    ts_end = bool(found_load.get("timestamp") and re.search(r"(^|_)end", norm(found_load["timestamp"])))
     load_files = [to_parquet(p) if p.suffix.lower() in (".xlsx", ".xls") else p for p in load_files]
-    master_path, master = (masters[0] if masters else (None, None))
+    # The feeder master is a reference file with one row per id of the load files
+    # (joined on the load file's own id column, e.g. METER_CODE, not another id it also holds).
+    master_path, master = None, None
+    for p, df in masters:
+        m = detect_master(df, found_load["feeder_id"])
+        if m and m["feeder_id"] == found_load["feeder_id"] and len(df) == df[m["feeder_id"]].nunique():
+            master_path, master = p, m
+            break
+    if master is None:
+        for p, df in masters:
+            m = detect_master(df)
+            if m and len(df) == df[m["feeder_id"]].nunique():
+                master_path, master = p, m
+                break
     if master_path is not None and master_path.suffix.lower() in (".xlsx", ".xls"):
         master_path = to_parquet(master_path)
 
@@ -350,8 +369,20 @@ def detect():
     lo, hi = date_range(load_files, found_load)
     if lo is None:
         stop("Couldn't read any dates from the time column.")
-    say(f"    data runs {lo:%d %b %Y} to {hi:%d %b %Y}; the last 61 days are held back for scoring")
-    write_local_config(found_load, master, master_path, load_files, interval, lo, hi, block_base)
+    if ts_end:
+        step = pd.Timedelta(minutes=interval)
+        lo, hi = lo - step, hi - step
+        say("    times mark the end of each interval, so they are moved back one interval")
+    # If the download has its own validation split (a val/ folder), score on exactly that period.
+    val_files = [p for p in load_files if {"val", "valid", "validation"} & {x.lower() for x in p.parts}]
+    val_lo = None
+    if val_files and len(val_files) < len(load_files):
+        val_lo, _ = date_range(val_files, found_load)
+        if val_lo is not None and ts_end:
+            val_lo = val_lo - pd.Timedelta(minutes=interval)
+    held = f"the val/ period from {pd.Timestamp(val_lo).ceil('D'):%d %b %Y}" if val_lo is not None else "the last 61 days"
+    say(f"    data runs {lo:%d %b %Y} to {hi:%d %b %Y}; {held} is held back for scoring")
+    write_local_config(found_load, master, master_path, load_files, interval, lo, hi, block_base, ts_end, val_lo)
     say(f"  wrote {LOCAL_CFG.relative_to(ROOT)}")
 
 
