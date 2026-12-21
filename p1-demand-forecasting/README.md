@@ -18,7 +18,23 @@ The challenge data never enters this repository or any AI tool we don't run ours
 `.gitignore` blocks `data/`, CSV, Parquet, Excel and ZIP files, and `outputs/private/`.
 The code reads the data from your own disk and writes only aggregate results to `results/`.
 
-## Install
+## Quick start: one command
+
+Put the Problem 1 download from the portal (the zip, or the CSV files) in a folder called `data`
+inside this folder, then:
+
+- **Windows:** double-click `run_all.bat`
+- **macOS or Linux:** `python3 run_all.py` (Python 3.10 or newer, after `pip install -r requirements.txt`)
+
+`run_all` sets up a private Python environment (`.venv`), unzips the download, works out the column
+names and the date range, writes them to `config/config.local.yaml`, trains and scores the model,
+and builds the deck and technical note in `submission/`. Everything stays on your computer. If a
+column can't be worked out for sure, it stops and names the line of `config/config.local.yaml` to
+fill in; run it again after that.
+
+The last 61 days of the data are held back for scoring; the model trains on everything before.
+
+## Step by step
 
 Python 3.10 or newer. All commands below run from this folder (`cd p1-demand-forecasting`).
 
@@ -28,19 +44,17 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-## Run
-
-1. Download the P1 files from the portal (Downloads › Use this data › Get links) into `data/p1/`.
-2. Open `config/config.yaml` and set the column names under `columns:` and `master:` to match the Data Guide. If the files use a date plus a block number instead of a timestamp, set `timestamp: null` and fill in `date`, `block` and `block_base`.
+1. Put the P1 files in `data/`.
+2. Either run `python run_all.py` once to write `config/config.local.yaml`, or copy `config/config.yaml` there and set the column names under `columns:` and `master:` and the dates under `split:` by hand.
 3. Reproduce every number in the technical note:
 
 ```bash
-python scripts/reproduce.py
+python scripts/reproduce.py --config config/config.local.yaml
+python scripts/build_submission.py
 ```
 
-This trains on 1 Oct 2025 to 31 Jul 2026, forecasts 1 Aug to 30 Sep 2026 one day ahead, and
-compares against the baseline (the same block one week earlier). With 3 million sampled
-training rows it takes roughly 15 to 30 minutes on an 8-core laptop with 16 GB RAM or more.
+With 3 million sampled training rows this takes roughly 15 to 30 minutes on an 8-core laptop
+with 16 GB RAM or more.
 
 Outputs:
 
@@ -56,6 +70,9 @@ Try the whole pipeline on made-up data first (about 10 minutes, no challenge dat
 ```bash
 python scripts/reproduce.py --synthetic
 ```
+
+Prototype screens for the deck are drawn from the made-up run with `python app/render_views.py`
+(they are already in `docs/screenshots/`). The live dashboard is `streamlit run app/dashboard.py -- --synthetic`.
 
 Useful options: `--sample-rows 1000000` for a quicker run, `--retrain-every-days 7` for weekly walk-forward retraining.
 
