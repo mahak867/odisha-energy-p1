@@ -1,0 +1,14 @@
+# Shown on the deck's last slide and on the technical note.
+team: git push
+members:
+  - Mahak Fahad, Chennai Institute of Technology (team lead)
+repo_url: https://github.com/mahak867/odisha-energy-p1
+# Judging criteria as named in the Applicant Guide. Check them against the
+# Stage 2 Submission Guide and edit the names here if they differ.
+criteria:
+  - ["Problem understanding", "3"]
+  - ["Innovation", "4, 5"]
+  - ["Technical performance", "6, 7, 8"]
+  - ["Impact, scalability and commercial potential", "9, 10"]
+  - ["Economic viability and adoption", "10, 11"]
+  - ["Data security and responsible AI", "12"]

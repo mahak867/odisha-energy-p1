@@ -1,0 +1,10 @@
+numpy>=1.26
+pandas>=2.1
+pyarrow>=14
+lightgbm>=4.3
+scikit-learn>=1.4
+matplotlib>=3.8
+pyyaml>=6.0
+streamlit>=1.36
+pytest>=8.0
+reportlab
