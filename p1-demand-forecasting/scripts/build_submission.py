@@ -50,6 +50,35 @@ def load(results: Path) -> dict:
 
 
 # ---------------------------------------------------------------- deck
+def fit_texts(fig, margin=0.97):
+    """Keep every line of text inside the slide: wrap a line that runs past the right edge
+    (or past the next column), and shrink it if a single word is still too long.
+    Real names and numbers are longer than the made-up ones, so this runs on every slide."""
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    fw = fig.bbox.width
+    for t in list(fig.texts):
+        if not t.get_text().strip():
+            continue
+        for _ in range(6):
+            bb = t.get_window_extent(renderer=r)
+            x0 = t.get_position()[0] * fw
+            ha = t.get_horizontalalignment()
+            room = (margin * fw - x0) if ha == "left" else (x0 - (1 - margin) * fw) if ha == "right" else fw * margin
+            if bb.x1 <= margin * fw + 1 and bb.x0 >= (1 - margin) * fw - 1:
+                break
+            text = t.get_text().replace("\n", " ")
+            longest = max(len(w) for w in text.split()) if text.split() else len(text)
+            chars = max(8, int(len(text) * room / max(bb.width, 1) * 0.95))
+            if longest > chars or len(text.split()) <= 3 or ("\n" in t.get_text() and bb.width > room):
+                t.set_fontsize(t.get_fontsize() * 0.9)          # a long word or URL: shrink instead
+            else:
+                t.set_text("\n".join(textwrap.wrap(text, chars)))
+                t.set_verticalalignment("top")
+            fig.canvas.draw()
+    return fig
+
+
 class Deck:
     def __init__(self, path: Path, team: str):
         self.pdf = PdfPages(path)
@@ -95,6 +124,15 @@ class Deck:
         t.auto_set_font_size(False)
         t.set_fontsize(12)
         t.scale(1, 1.7)
+        # Shrink the table's text until every cell's text fits inside its cell.
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        for size in (11, 10, 9, 8):
+            if all(c.get_text().get_window_extent(r).width <= c.get_window_extent(r).width * 0.96
+                   for c in t.get_celld().values()):
+                break
+            t.set_fontsize(size)
+            fig.canvas.draw()
         for (r, _c), cell in t.get_celld().items():
             cell.set_edgecolor("#e3e5ec")
             if r == 0:
@@ -103,6 +141,7 @@ class Deck:
         return t
 
     def save(self, fig):
+        fit_texts(fig)
         self.pdf.savefig(fig)
         plt.close(fig)
 
@@ -131,7 +170,7 @@ def build_deck(s: dict, res: Path, out: Path, team: str, members: list[str], cri
     fig.text(0.06, 0.12, f"{fmt(o['wape_improvement_pct'])}% lower forecast error than the current baseline on held-out data",
              color="white", fontsize=15)
     if video_url:
-        fig.text(0.06, 0.06, f"Demo video: {video_url}", color="#a9a7f0", fontsize=13, url=video_url)
+        fig.text(0.06, 0.06, "▶  Watch the demo video (2 min 34 s)", color="#a9a7f0", fontsize=14, weight="bold", url=video_url)
     d.save(fig)
 
     # 2 judging criteria map
@@ -244,9 +283,9 @@ def build_deck(s: dict, res: Path, out: Path, team: str, members: list[str], cri
         cum += REVENUE[i] - COSTS[i]
         rows.append([label, f"{COSTS[i]}", f"{REVENUE[i]}", f"{REVENUE[i] - COSTS[i]:+.1f}", f"{cum:+.1f}"])
     d.table(fig, [0.05, 0.2, 0.6, 0.36], rows, ["Period", "Cost ₹L", "Revenue ₹L", "Net ₹L", "Cumulative ₹L"])
-    d.stat(fig, 0.7, 0.5, f"{ROI}%", "3-year ROI")
-    d.stat(fig, 0.7, 0.3, f"{IRR}%", "IRR")
-    d.stat(fig, 0.84, 0.5, f"~{PAYBACK_MONTHS} mo", "payback")
+    d.stat(fig, 0.72, 0.6, f"{ROI}%", "3-year ROI")
+    d.stat(fig, 0.72, 0.43, f"{IRR}%", "IRR")
+    d.stat(fig, 0.72, 0.26, f"~{PAYBACK_MONTHS} months", "payback")
     d.save(fig)
 
     # 10 adoption
@@ -280,11 +319,16 @@ def build_deck(s: dict, res: Path, out: Path, team: str, members: list[str], cri
         "Intraday updates every few hours for the real-time desk.",
     ], width=60, y=0.68)
     fig.text(0.6, 0.68, f"Team {team}", color=ACCENT, fontsize=18, weight="bold")
-    for i, m in enumerate(members):
-        fig.text(0.6, 0.6 - i * 0.06, m, color=INK, fontsize=15)
+    y = 0.61
+    for m in members:                     # wrap each member line inside the right column
+        lines = textwrap.wrap(m, 34)
+        for j, ln in enumerate(lines):
+            fig.text(0.6, y - j * 0.05, ln, color=INK, fontsize=15)
+        y -= 0.05 * len(lines) + 0.03
     if video_url:
-        fig.text(0.6, 0.6 - len(members) * 0.06 - 0.04, "Demo video", color=ACCENT, fontsize=13, weight="bold")
-        fig.text(0.6, 0.6 - len(members) * 0.06 - 0.09, video_url, color=INK, fontsize=12, url=video_url)
+        fig.text(0.6, y - 0.03, "Demo video", color=ACCENT, fontsize=13, weight="bold")
+        fig.text(0.6, y - 0.09, "▶  Watch on Google Drive (2 min 34 s)" if "drive.google" in video_url
+                 else "▶  Watch the demo (2 min 34 s)", color=INK, fontsize=13, url=video_url)
     d.save(fig)
     d.close()
     return d.n
@@ -412,7 +456,8 @@ def build_note(s: dict, res: Path, out: Path, team: str, repo_url: str, video_ur
              "requirements, detects the column names and date range, runs <font face='DV'>scripts/reproduce.py</font> and "
              "rebuilds this note and the deck. Every number and chart here comes from results/. Seed 42. "
              "<font face='DV'>python scripts/reproduce.py --synthetic</font> runs the same pipeline on made-up data."
-             + (f" Demo video: <link href='{video_url}' color='#5350D1'>{video_url}</link>" if video_url else ""))]
+             + (f" Demo video: <link href='{video_url}' color='#5350D1'><u>watch it on Google Drive (2 min 34 s)</u></link>."
+                if video_url else ""))]
 
     def footer(c, doc):
         c.setFont("DV", 7)
