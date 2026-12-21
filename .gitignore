@@ -1,0 +1,21 @@
+# Challenge data must never be committed (organiser rule). Keep it outside the repo or in data/.
+data/
+*.csv
+*.parquet
+*.feather
+*.xlsx
+*.zip
+!config/*.csv
+!tests/fixtures/*.csv
+# Local outputs that could hold per-feeder values
+cache/
+outputs/private/
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+submission/
+results/
+outputs/
+*.pkl
+*.npz
