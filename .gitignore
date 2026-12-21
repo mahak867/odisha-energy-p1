@@ -19,3 +19,4 @@ results/
 outputs/
 *.pkl
 *.npz
+config/config.local.yaml

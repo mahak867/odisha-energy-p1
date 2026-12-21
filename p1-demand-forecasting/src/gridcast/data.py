@@ -45,7 +45,9 @@ class Panel:
         return int((pd.Timestamp(ts) - self.start) / pd.Timedelta(minutes=self.interval_minutes))
 
 
-def _files(pattern: str) -> list[str]:
+def _files(pattern) -> list[str]:
+    if isinstance(pattern, (list, tuple)):
+        return sorted({f for p in pattern for f in _files(p)})
     path = resolve(pattern)
     found = sorted(glob.glob(str(path)))
     if not found and not any(ch in pattern for ch in "*?["):
@@ -118,6 +120,11 @@ def load_panel(cfg: dict, verbose: bool = True) -> Panel:
         if verbose:
             print(f"  read {Path(path).name}: {n_rows:,} rows so far, {n_kept:,} inside the window")
 
+    if n_kept < 0.5 * max(n_rows, 1):
+        print(f"  warning: only {n_kept:,} of {n_rows:,} rows fall inside {start:%Y-%m-%d} to {end:%Y-%m-%d}; "
+              "check split dates in the config")
+    if n_kept == 0:
+        raise ValueError("No readings fall inside the configured date window (config: split)")
     feeders = np.array(list(fid_index.keys()))
     f = np.concatenate(parts_f); t = np.concatenate(parts_t); v = np.concatenate(parts_v)
     y = np.full((len(feeders), n_blocks), np.nan, dtype=np.float32)

@@ -62,13 +62,11 @@ Upload as YouTube unlisted, Drive or Loom, set to "anyone with the link can view
 
 Leave every "Deck: Problem N" slot empty, including Problem 1, since the P1 deck goes in "Deck: your main problem". P3 and P6 get no deck and won't be judged.
 
-## 5. Your steps on the laptop (about 1 hour)
+## 5. Your steps on the laptop (one command, then about 30 minutes of waiting)
 
-1. Clone the repo, `cd p1-demand-forecasting`, then `pip install -r requirements.txt`.
-2. Download the P1 files into `data/p1/` and set the column names in `config/config.yaml`.
-3. Run `python scripts/reproduce.py`.
-4. Run `streamlit run app/dashboard.py -- --synthetic` and save two screenshots (schedule tab, results tab) as PNGs in `docs/screenshots/`. Add teammates to `docs/team.yaml`.
-5. Run `python scripts/build_submission.py`. It writes `submission/GitPush_P1_Stage2_Deck.pdf` (13 slides) and `submission/GitPush_P1_Technical_Note.pdf` with your real numbers. Check both before uploading.
-6. Record the video (section 3) and upload everything (section 4).
+1. Download the repo (Code > Download ZIP on GitHub, or `git clone`) and open the `p1-demand-forecasting` folder.
+2. Make a folder called `data` there and put the Problem 1 download in it (the zip as it comes, or the CSV files).
+3. Double-click `run_all.bat`. It sets up Python packages, detects the columns and dates, trains, scores and writes `submission/GitPush_P1_Stage2_Deck.pdf` and `submission/GitPush_P1_Technical_Note.pdf` with your real numbers.
+4. Check both PDFs, then upload them (section 4). The demo video is already recorded on made-up feeders; its link goes in the portal's video field.
 
 If you want me to check the numbers, send only `results/summary.json`, `results/results.md` and the `results/*.png` charts. Never send the data or anything in `outputs/private/`.

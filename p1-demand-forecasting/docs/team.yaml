@@ -2,6 +2,8 @@
 team: git push
 members:
   - Mahak Fahad, Chennai Institute of Technology (team lead)
+# Paste the demo video link here (unlisted YouTube, Drive or Loom) and rebuild.
+video_url: ""
 repo_url: https://github.com/mahak867/odisha-energy-p1
 # Judging criteria as named in the Applicant Guide. Check them against the
 # Stage 2 Submission Guide and edit the names here if they differ.

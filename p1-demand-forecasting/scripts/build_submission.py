@@ -4,7 +4,7 @@
     python scripts/build_submission.py     # then: writes submission/*.pdf
 
 Uses only the aggregate results and charts in results/, never the raw data.
-Add prototype screenshots (taken in the dashboard's --synthetic mode) to docs/screenshots/
+Prototype screens come from docs/screenshots/ (drawn by app/render_views.py from made-up feeders)
 and team members to docs/team.yaml before building.
 """
 from __future__ import annotations
@@ -110,7 +110,7 @@ class Deck:
         self.pdf.close()
 
 
-def build_deck(s: dict, res: Path, out: Path, team: str, members: list[str], criteria: list) -> int:
+def build_deck(s: dict, res: Path, out: Path, team: str, members: list[str], criteria: list, video_url: str = "") -> int:
     o, pk = s["overall"], s["peak_hours"]
     cov = s["interval_p10_p90"]["coverage_pct"]
     pf = s["per_feeder"]
@@ -130,6 +130,8 @@ def build_deck(s: dict, res: Path, out: Path, team: str, members: list[str], cri
              color="#d7d9e3", fontsize=14)
     fig.text(0.06, 0.12, f"{fmt(o['wape_improvement_pct'])}% lower forecast error than the current baseline on held-out data",
              color="white", fontsize=15)
+    if video_url:
+        fig.text(0.06, 0.06, f"Demo video: {video_url}", color="#a9a7f0", fontsize=13, url=video_url)
     d.save(fig)
 
     # 2 judging criteria map
@@ -204,7 +206,9 @@ def build_deck(s: dict, res: Path, out: Path, team: str, members: list[str], cri
 
     # 7 prototype
     fig = d.slide("Prototype: the control-room view", "Prototype")
-    shots = sorted((ROOT / "docs" / "screenshots").glob("*.png"))[:2]
+    shot_dir = ROOT / "docs" / "screenshots"
+    preferred = [shot_dir / n for n in ("1_schedule_circle.png", "3_schedule_feeder.png")]
+    shots = [p for p in preferred if p.exists()] or sorted(shot_dir.glob("*.png"))[:2]
     if shots:
         for i, p in enumerate(shots):
             d.image(fig, p, [0.03 + i * 0.49, 0.1, 0.46, 0.66])
@@ -278,13 +282,16 @@ def build_deck(s: dict, res: Path, out: Path, team: str, members: list[str], cri
     fig.text(0.6, 0.68, f"Team {team}", color=ACCENT, fontsize=18, weight="bold")
     for i, m in enumerate(members):
         fig.text(0.6, 0.6 - i * 0.06, m, color=INK, fontsize=15)
+    if video_url:
+        fig.text(0.6, 0.6 - len(members) * 0.06 - 0.04, "Demo video", color=ACCENT, fontsize=13, weight="bold")
+        fig.text(0.6, 0.6 - len(members) * 0.06 - 0.09, video_url, color=INK, fontsize=12, url=video_url)
     d.save(fig)
     d.close()
     return d.n
 
 
 # ---------------------------------------------------------------- technical note
-def build_note(s: dict, res: Path, out: Path, team: str, repo_url: str) -> None:
+def build_note(s: dict, res: Path, out: Path, team: str, repo_url: str, video_url: str = "") -> None:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
@@ -400,10 +407,12 @@ def build_note(s: dict, res: Path, out: Path, team: str, repo_url: str) -> None:
              "seven days of readings. Long outages distort the following week's lags; outage flags reduce but do not remove this. "
              "In deployment we would retrain monthly and alert on feeders whose error rises.")]
     st += [Paragraph("6. Reproducibility", h2),
-           P(f"Code: {repo_url} (private). <font face='DV'>pip install -r requirements.txt</font>, put the P1 files in "
-             "data/p1/, set column names in config/config.yaml, then run <font face='DV'>python scripts/reproduce.py</font>. "
-             "It writes every number and chart in this note to results/. Seed 42. "
-             "<font face='DV'>python scripts/reproduce.py --synthetic</font> runs the same pipeline on made-up data.")]
+           P(f"Code: {repo_url} (private), folder p1-demand-forecasting. Put the P1 download in data/ and run "
+             "<font face='DV'>run_all.bat</font> (Windows) or <font face='DV'>python run_all.py</font>: it installs the "
+             "requirements, detects the column names and date range, runs <font face='DV'>scripts/reproduce.py</font> and "
+             "rebuilds this note and the deck. Every number and chart here comes from results/. Seed 42. "
+             "<font face='DV'>python scripts/reproduce.py --synthetic</font> runs the same pipeline on made-up data."
+             + (f" Demo video: <link href='{video_url}' color='#5350D1'>{video_url}</link>" if video_url else ""))]
 
     def footer(c, doc):
         c.setFont("DV", 7)
@@ -431,8 +440,9 @@ def main() -> int:
     s = load(res)
     team = team_cfg.get("team", "git push")
     deck, note = out / "GitPush_P1_Stage2_Deck.pdf", out / "GitPush_P1_Technical_Note.pdf"
-    n = build_deck(s, res, deck, team, team_cfg.get("members", []), team_cfg.get("criteria", []))
-    build_note(s, res, note, team, team_cfg.get("repo_url", ""))
+    video = (team_cfg.get("video_url") or "").strip()
+    n = build_deck(s, res, deck, team, team_cfg.get("members", []), team_cfg.get("criteria", []), video)
+    build_note(s, res, note, team, team_cfg.get("repo_url", ""), video)
     print(f"Deck: {deck} ({n} slides, {deck.stat().st_size / 1e6:.1f} MB)")
     print(f"Note: {note} ({_pages(note)} pages, {note.stat().st_size / 1e6:.1f} MB)")
     if _pages(note) > 4:
