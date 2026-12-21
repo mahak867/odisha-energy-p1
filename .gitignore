@@ -5,8 +5,8 @@ data/
 *.feather
 *.xlsx
 *.zip
-!config/*.csv
-!tests/fixtures/*.csv
+!p1-demand-forecasting/config/*.csv
+!p1-demand-forecasting/tests/fixtures/*.csv
 # Local outputs that could hold per-feeder values
 cache/
 outputs/private/

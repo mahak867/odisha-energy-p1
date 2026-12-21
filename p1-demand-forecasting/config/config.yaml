@@ -1,0 +1,81 @@
+# GridCast P1 configuration.
+# Fill in the column names from the organisers' Data Guide. Nothing here holds data:
+# the challenge files stay on your own machine, outside this repository.
+
+data:
+  # Glob for the feeder load-survey files (CSV or Parquet; several batches are fine).
+  load_files: "data/p1/feeder_load_survey*"
+  # Feeder master file (one row per feeder). Set to null if you don't have it.
+  master_file: "data/p1/feeder_master*"
+  # Read CSVs in chunks of this many rows, so 45M rows fit in memory.
+  chunk_rows: 2000000
+
+columns:
+  feeder_id: feeder_id
+  # Either a single timestamp column...
+  timestamp: timestamp
+  # ...or a date column plus a 15-minute block number (set timestamp: null to use these).
+  date: null
+  block: null
+  block_base: 1            # 1 if the first block of the day is numbered 1, 0 if it is 0
+  load: kwh                # the energy (or demand) value to forecast
+  # Optional electrical readings. Used only as lagged daily means (known the day before).
+  aux:
+    voltage: null
+    current: null
+    thd: null
+    temperature: null
+
+master:
+  feeder_id: feeder_id
+  # Hierarchy from the feeder upwards. Forecasts are summed up these levels.
+  levels: [substation, division, circle]
+  # Other per-feeder categorical columns to use as features (e.g. feeder type, DISCOM).
+  categorical: []
+
+time:
+  interval_minutes: 15
+  timezone_naive: true     # timestamps are local IST without a zone
+  peak_hours: [18, 22]     # peak window [start, end) in hours, used for peak-hour WAPE
+  holidays_file: config/odisha_holidays.csv
+
+split:
+  train_start: "2025-10-01"
+  train_end: "2026-07-31"     # inclusive
+  val_start: "2026-08-01"
+  val_end: "2026-09-30"       # inclusive
+  # Walk-forward: retrain every N days inside the validation window (0 = train once).
+  retrain_every_days: 0
+
+cleaning:
+  # A reading of exactly zero while the feeder normally carries load is treated as an
+  # outage or load-shedding block: it is kept out of training but still scored in a
+  # separate "all blocks" metric.
+  zero_as_outage: true
+  # Readings above this many times the feeder's 99.9th percentile are treated as meter errors.
+  spike_factor: 5.0
+
+model:
+  quantiles: [0.1, 0.5, 0.9]
+  # Rows sampled for training (the full year is ~45M rows). null = use every row.
+  # 3M rows trains in roughly 15-30 minutes on an 8-core laptop; raise it if you have time.
+  train_sample_rows: 3000000
+  # The last N days of the training window are held back to calibrate the P10-P90 range.
+  calibration_days: 14
+  interval_target: 0.8
+  seed: 42
+  lightgbm:
+    n_estimators: 300
+    learning_rate: 0.08
+    num_leaves: 127
+    min_child_samples: 200
+    subsample: 0.8
+    subsample_freq: 1
+    colsample_bytree: 0.8
+    max_bin: 255
+    n_jobs: -1
+    verbose: -1
+
+output:
+  results_dir: results          # aggregate metrics and charts only (safe to share)
+  private_dir: outputs/private  # per-feeder forecasts; never commit or share
